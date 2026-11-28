@@ -11,7 +11,7 @@ export {
   AcceptInvite, Account, AccountAgents, AccountEmail, AccountLinked, AccountPasskeys, AccountPassword, AccountPhone, AccountProfile, AccountSecondStep, AccountSessions,
   ForgotPassword, GoogleOneTap, OrganizationMembers, PendingTerms, ResetPassword, SignIn, SignUp, VerifyEmail,
   type AcceptInviteEvent, type AcceptInviteProps, type AccountEvent, type AccountPartProps, type AccountProps, type AccountSection,
-  type OrganizationMembersAction, type OrganizationMembersEvent, type OrganizationMembersProps, type PendingTermsProps,
+  type AddedMember, type OrganizationMembersAction, type OrganizationMembersEvent, type OrganizationMembersProps, type PendingTermsProps,
   type AuthAlertProps, type AuthBadgeProps, type AuthButtonProps, type AuthCheckboxProps, type AuthComponents, type AuthConfirmOptions, type AuthDividerProps,
   type AuthFieldProps, type AuthFormLayoutProps, type AuthFormProps, type AuthInputProps, type AuthLinkProps, type AuthSelectProps, type AuthTextProps, type AuthTexts, type GoogleOneTapProps,
 } from './components'

@@ -13,7 +13,7 @@
 // application that wants another form writes it with the same functions.
 
 import { Fragment, useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, type ComponentType, type CSSProperties, type FormEvent, type ReactNode } from 'react'
-import { canUsePasskeys, checkEmail, checkName, checkNewPassword, checkPassword, createAuthClient, passwordProblems, describePasswordPolicy, explainPasswordProblems, MIN_PASSWORD, type PasswordPolicy, type Account as AccountDetails, type AccountSession, type AuthError, type ConnectedAgent, type AuthMethods, type Invitation, type LinkedIdentity, type OrganizationPerson, type OrganizationRoleChoice, type OrganizationSeat, type Passkey, type PendingLegal, type SecondStep, type SSOConnection } from '@cauthyhq/js'
+import { canUsePasskeys, checkEmail, checkName, checkNewPassword, checkPassword, createAuthClient, passwordProblems, describePasswordPolicy, explainPasswordProblems, MIN_PASSWORD, type PasswordPolicy, type Account as AccountDetails, type AccountSession, type AuthError, type ConnectedAgent, type AuthMethods, type Invitation, type LinkedIdentity, type OrganizationPerson, type OrganizationRoleChoice, type OrganizationSeat, type Passkey, type PendingLegal, type SecondStep, type SSOConnection, isAuthError } from '@cauthyhq/js'
 import { useAuth, useProviderTheme, useSession, useSessionStore } from './react'
 import { themeVariables, type CauthyTheme, type ThemeFont } from '@cauthyhq/js/theme'
 import { checkOrganization } from '@cauthyhq/js'
@@ -1926,8 +1926,20 @@ export function AccountAgents(props: AccountPartProps) { return <Account {...pro
 /** Where the person is signed in, and "sign out everywhere". */
 export function AccountSessions(props: AccountPartProps) { return <Account {...props} sections={['sessions']} /> }
 
-/** An action `<OrganizationMembers hide={...} />` never offers. */
-export type OrganizationMembersAction = 'archive' | 'delete' | 'rename' | 'leave'
+/**
+ * An action `<OrganizationMembers hide={...} />` never offers. `add` and
+ * `inviteAgain` are the two that mail an invitation: hide them to send
+ * invitations from the application, or hand them over with `onAdd` and
+ * `onInviteAgain`.
+ */
+export type OrganizationMembersAction = 'archive' | 'delete' | 'rename' | 'leave' | 'add' | 'inviteAgain'
+
+/** The member the application's `onAdd` added: the list shows it after a reload. */
+export interface AddedMember {
+  userId: string
+  email: string
+  role?: string
+}
 
 /**
  * What `<OrganizationMembers />` tells the application after each change it
@@ -1960,6 +1972,29 @@ export interface OrganizationMembersProps extends Omit<AuthFormProps, 'links' | 
   roleLabel?: (choice: OrganizationRoleChoice) => string
   /** Called after every change saved, with what changed. */
   onSaved?: (event: OrganizationMembersEvent) => void
+  /**
+   * Adds the person the form names in the application's own way (its
+   * backend, with the application's token and `deliver: false`, mailing the
+   * invitation itself), instead of the person's session asking Cauthy, which
+   * mails it. The form, its checks and the list stay the component's. A
+   * rejection shows as the form's error: throw an `AuthError` (`code`,
+   * `message`) to say what went wrong.
+   */
+  onAdd?: (person: { organizationId: string; email: string; role: string; locale?: string }) => Promise<AddedMember>
+  /**
+   * Sends a member's invitation again in the application's own way, instead
+   * of Cauthy mailing it. A rejection shows as the error above the list.
+   */
+  onInviteAgain?: (member: { organizationId: string; userId: string; email: string; locale?: string }) => Promise<void>
+}
+
+/** What an application's own action answers, as the form reads a result. */
+async function asResult<T>(action: () => Promise<T>): Promise<({ ok: true } & T) | { ok: false; error: AuthError }> {
+  try {
+    return { ok: true, ...(await action()) }
+  } catch (err) {
+    return { ok: false, error: isAuthError(err) ? err : { code: 'failed', message: err instanceof Error ? err.message : String(err) } }
+  }
 }
 
 /** The role Cauthy keeps in every catalog: only its holders give it, or change and remove those who hold it. */
@@ -2056,7 +2091,10 @@ export function OrganizationMembers(props: OrganizationMembersProps) {
   const add = async (e: FormEvent) => {
     e.preventDefault()
     if (!f.check(checkEmail(email))) return
-    const r = await run(() => auth.organizations.add(id, { email, role, locale: props.locale }), 'add')
+    const own = props.onAdd
+    const r = await run(() => own
+      ? asResult(async () => ({ member: await own({ organizationId: id, email, role, locale: props.locale }) }))
+      : auth.organizations.add(id, { email, role, locale: props.locale }), 'add')
     if (!r.ok) return
     setEmail('')
     setAdding(false)
@@ -2080,7 +2118,10 @@ export function OrganizationMembers(props: OrganizationMembersProps) {
     else await load()
   }
   const inviteAgain = async (m: OrganizationPerson) => {
-    const r = await run(() => auth.organizations.inviteAgain(id, m.userId, { locale: props.locale }), `invite:${m.userId}`)
+    const own = props.onInviteAgain
+    const r = await run(() => own
+      ? asResult(async () => { await own({ organizationId: id, userId: m.userId, email: m.email, locale: props.locale }); return {} })
+      : auth.organizations.inviteAgain(id, m.userId, { locale: props.locale }), `invite:${m.userId}`)
     if (!r.ok) return
     setDone(f.t.memberInvitationSent)
     saved({ kind: 'member.invited_again', organizationId: id, userId: m.userId })
@@ -2187,7 +2228,7 @@ export function OrganizationMembers(props: OrganizationMembersProps) {
                     confirming(question, action, () => void remove(m))
                   ) : (
                     <>
-                      {may.inviteAgain && <f.Button type="button" variant="secondary" loading={f.loading(`invite:${m.userId}`)} disabled={f.busy} className={f.cx('providerButton')} onClick={() => void inviteAgain(m)}>{f.t.memberInviteAgain}</f.Button>}
+                      {may.inviteAgain && !hidden('inviteAgain') && <f.Button type="button" variant="secondary" loading={f.loading(`invite:${m.userId}`)} disabled={f.busy} className={f.cx('providerButton')} onClick={() => void inviteAgain(m)}>{f.t.memberInviteAgain}</f.Button>}
                       {removable && <f.Button type="button" variant="danger" loading={f.loading(`remove:${m.userId}`)} disabled={f.busy} className={f.cx('providerButton')} onClick={() => ask(m.userId, action, question, () => void remove(m))}>{action}</f.Button>}
                     </>
                   )}
@@ -2198,7 +2239,7 @@ export function OrganizationMembers(props: OrganizationMembersProps) {
         )}
         {done && <Say f={f} tone="success">{done}</Say>}
       </Wrap>
-      {manage && giveable.length > 0 && (addOpen ? (
+      {manage && giveable.length > 0 && !hidden('add') && (addOpen ? (
         <Wrap f={f} as="form" slot="section" section="add-member" onSubmit={add} noValidate>
           <Heading f={f}>{f.t.memberAdd}</Heading>
           <Field f={f} name="email" type="email" label={f.t.email} value={email} autoComplete="off" required onChange={setEmail} />

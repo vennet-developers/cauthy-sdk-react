@@ -271,6 +271,48 @@ describe('<OrganizationMembers />', () => {
     expect(button(some, 'Remove')).toBeTruthy()
   })
 
+  it('hides the two actions that mail an invitation, and keeps the rest', async () => {
+    routes = memberRoutes()
+    const html = await show(h(OrganizationMembers, { organizationId: 'o1', hide: ['add', 'inviteAgain'] }))
+    expect(button(html, 'Add member')).toBeUndefined()
+    expect(html.querySelector('input[name="email"]')).toBeNull()
+    expect(button(html, 'Send the invitation again')).toBeUndefined()
+    expect(button(html, 'Remove')).toBeTruthy()
+    expect(html.querySelector('[data-name="role_u2"], select[name="role_u2"]')).toBeTruthy()
+  })
+
+  it('hands adding and inviting again to the application, and asks Cauthy for neither', async () => {
+    routes = memberRoutes()
+    const added: unknown[] = []
+    const again: unknown[] = []
+    const html = await show(h(OrganizationMembers, {
+      organizationId: 'o1', locale: 'es',
+      onAdd: async (p: { email: string; role: string }) => { added.push(p); return { userId: 'u9', email: p.email, role: p.role } },
+      onInviteAgain: async (m: { userId: string }) => { again.push(m) },
+    }))
+    await click(button(html, 'Agregar miembro'))
+    await type(html, 'email', 'bea@acme.com')
+    await click([...html.querySelectorAll('button')].filter((b) => b.textContent === 'Agregar miembro').at(-1)!)
+    expect(added).toEqual([{ organizationId: 'o1', email: 'bea@acme.com', role: 'owner', locale: 'es' }])
+    const inviteAgain = [...html.querySelectorAll('button')].find((b) => /invitaci/i.test(b.textContent ?? ''))!
+    await click(inviteAgain)
+    expect(again).toEqual([{ organizationId: 'o1', userId: 'u2', email: 'u2@example.com', locale: 'es' }])
+    expect(sent.map((s) => s.path).filter((p) => p.includes('/add') || p.includes('/invite'))).toEqual([])
+  })
+
+  it('shows what the application\'s onAdd threw as the form\'s error, in the form\'s words', async () => {
+    routes = memberRoutes()
+    const html = await show(h(OrganizationMembers, {
+      organizationId: 'o1',
+      onAdd: async () => { throw { code: 'email_taken', message: 'Somebody has that address already.' } },
+    }))
+    await click(button(html, 'Add member'))
+    await type(html, 'email', 'bea@acme.com')
+    await click([...html.querySelectorAll('button')].filter((b) => b.textContent === 'Add member').at(-1)!)
+    // A code the form knows is said in its own words, as Cauthy's would be.
+    expect(html.textContent).toContain('That address already')
+  })
+
   it('asks the application\'s Confirm, and does nothing when it says no', async () => {
     routes = memberRoutes()
     const asked: AuthConfirmOptions[] = []
