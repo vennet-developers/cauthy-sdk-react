@@ -1,6 +1,6 @@
 {
   "name": "@cauthyhq/react",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Cauthy for React: hooks and headless sign-in, account and organization components with a default theme.",
   "license": "Apache-2.0",
   "author": "Vennet Developers",
