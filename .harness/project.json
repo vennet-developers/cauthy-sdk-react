@@ -1,0 +1,18 @@
+{
+  "gate": "block",
+  "parts": {
+    "web": {
+      "run": "npm run typecheck && npm test && npm run check:fixtures",
+      "paths": [
+        "*"
+      ]
+    }
+  },
+  "tools": [
+    "claude"
+  ],
+  "public": true,
+  "notes": [
+    "The tests pass on Node 22 and 24, the ones CI uses; one fails on Node 26, over localStorage."
+  ]
+}
