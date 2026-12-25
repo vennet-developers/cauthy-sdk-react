@@ -19,9 +19,11 @@ beforeEach(() => {
     const path = String(url).replace(/^\/(api\/auth|other-auth)/, '')
     const headers = { 'cauthy-protocol': '1' }
     if (path === '/sign-in/email') return Response.json({ status: 'mfa_required', next: 'mfa' }, { headers })
+    if (path === '/sign-in/magic-link') return Response.json({ status: 'sent', next: 'code' }, { headers })
+    if (path === '/sign-in/email-code') return Response.json({ status: 'mfa_required', next: 'mfa' }, { headers })
     if (path === '/sign-in/mfa') {
       current = ana
-      return Response.json({ status: 'signed_in', session: ana, next: 'done' }, { headers })
+      return Response.json({ status: 'signed_in', session: ana, returnTo: '/deals', next: 'done' }, { headers })
     }
     return Response.json({ session: current, status: current ? 'authenticated' : 'unauthenticated' }, { headers })
   })
@@ -45,6 +47,19 @@ function Flow() {
 }
 
 describe('useSignInFlow', () => {
+  it('walks the second step after the code from the mail, and keeps where to go', async () => {
+    const box = document.createElement('div')
+    document.body.appendChild(box)
+    root = createRoot(box)
+    act(() => root!.render(h(CauthyProvider, { initialSession: null, children: h(Flow) })))
+    await settle()
+    await act(async () => { await flow!.magicLink({ email: 'ana@acme.com', returnTo: '/deals' }) })
+    await act(async () => { await flow!.code('111111') })
+    expect(flow!.step).toEqual({ name: 'mfa' })
+    await act(async () => { await flow!.code('222222') })
+    expect(flow!.step).toMatchObject({ name: 'done', returnTo: '/deals' })
+  })
+
   it('walks the second step, and the provider hears the session', async () => {
     const box = document.createElement('div')
     document.body.appendChild(box)

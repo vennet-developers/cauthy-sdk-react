@@ -549,6 +549,54 @@ describe('the application\'s Form', () => {
     expect(sent.filter((s) => s.path === '/sign-in/magic-link/verify').map((s) => s.body)).toEqual([{ token: 't1', remember: true }, { token: 't2' }])
   })
 
+  const secondStep = {
+    '/methods': () => ({ body: { ...methods, passwordSignIn: false, magicLink: true } }),
+    '/sign-in/mfa/methods': () => ({ body: { status: 'ok', totp: true, phone: null, push: null, email: null } }),
+  }
+  /** Where the page is sent, instead of leaving the test's. */
+  const goes = () => {
+    const assign = vi.fn()
+    const real = window.location
+    vi.stubGlobal('window', new Proxy(window, {
+      get: (w, k) => (k === 'location' ? { assign, get href() { return real.href }, get origin() { return real.origin }, get search() { return real.search } } : Reflect.get(w, k, w)),
+    }))
+    return assign
+  }
+
+  it('asks for the second step a sign-in link owes, then goes where the link said', async () => {
+    for (const [to, want] of [['/deals?x=1', '/deals?x=1'], ['https://evil.example.com', '/home'], ['/\t/evil.example.com', '/home']]) {
+      routes = { ...secondStep, '/sign-in/magic-link/verify': () => ({ body: { status: 'mfa_required' } }), '/sign-in/mfa': () => ({ body: { status: 'signed_in' } }) }
+      window.history.replaceState(null, '', `/sign-in?ml_token=t1&return_to=${encodeURIComponent(to)}`)
+      const assign = goes()
+      const html = await show(h(SignIn, { returnTo: '/home' }))
+      expect(assign).not.toHaveBeenCalled()
+      await type(html, 'code', '123456')
+      await submit(html.querySelector('form'))
+      expect(sent.filter((s) => s.path === '/sign-in/mfa').at(-1)?.body).toEqual({ code: '123456' })
+      expect(assign.mock.calls).toEqual([[want]])
+      act(() => root!.unmount())
+      root = null
+    }
+  })
+
+  it('asks for the second step after the code from the mail, with an empty field, then goes where the answer says', async () => {
+    routes = { ...secondStep, '/sign-in/magic-link': () => ({ body: { status: 'sent' } }), '/sign-in/email-code': () => ({ body: { status: 'mfa_required' } }),
+      '/sign-in/mfa': () => ({ body: { status: 'signed_in', returnTo: '/deals' } }) }
+    const assign = goes()
+    const html = await show(h(SignIn, { returnTo: '/home' }))
+    await type(html, 'email', 'ana@example.com')
+    await submit(html.querySelector('form'))
+    await type(html, 'code', '111111')
+    await submit(html.querySelector('form'))
+    expect(assign).not.toHaveBeenCalled()
+    expect(sent.map((s) => s.path)).toContain('/sign-in/email-code')
+    expect(html.querySelector<HTMLInputElement>('input[name="code"]')?.value).toBe('')
+    await type(html, 'code', '222222')
+    await submit(html.querySelector('form'))
+    expect(sent.at(-1)).toMatchObject({ path: '/sign-in/mfa', body: { code: '222222' } })
+    expect(assign.mock.calls).toEqual([['/deals']])
+  })
+
   it('stands in for <ForgotPassword />, <ResetPassword /> and <VerifyEmail />', async () => {
     routes = { '/methods': () => ({ body: methods }), '/verify-email': () => ({ body: { status: 'verified' } }) }
     const forgot = await show(h(ForgotPassword, { unstyled: true, components: parts }))
@@ -1131,6 +1179,42 @@ describe('<Account />: what is set, then the form on its action', () => {
     await click(button(html, 'New recovery codes'))
     expect(sent.map((s) => s.path)).toEqual(['/me/mfa/recovery-codes'])
     expect([...html.querySelectorAll('ul code')].map((e) => e.textContent)).toEqual(['aaaa-1111', 'bbbb-2222'])
+  })
+
+  it('an account without a password is told to sign in again, not to enter one', async () => {
+    const stale = () => ({ status: 403, body: { error: { code: 'step_up_required', message: 'sign in again', field: 'password' } } })
+    routes = { ...accountRoutes(), '/me': () => ({ body: { account: { ...me, hasPassword: false, mfaEnabled: true } } }), '/me/mfa/recovery-codes': stale, '/me/email': stale, '/me/mfa/phone': stale }
+    const step = await show(h(Account, { sections: ['secondStep'] }))
+    await click(button(step, 'New recovery codes'))
+    expect(step.textContent).toContain('Sign in again to continue.')
+    expect(step.textContent).not.toContain('current password')
+    act(() => root!.unmount())
+    root = null
+
+    // Refused on the way to a provider: said on the way back.
+    window.history.replaceState(null, '', '/account?auth_error=step_up_required')
+    const linked = await show(h(Account, { sections: ['linked'], locale: 'es' }))
+    expect(linked.textContent).toContain('Inicia sesión de nuevo para continuar.')
+    act(() => root!.unmount())
+    root = null
+    window.history.replaceState(null, '', '/account')
+
+    for (const [section, name, value] of [['email', 'email', 'new@example.com'], ['phone', 'phone', '+573001234567']] as const) {
+      const html = await show(h(Account, { sections: [section] }))
+      if (section === 'email') await click(button(html, 'Change email'))
+      await type(html, name, value)
+      await submit(html.querySelector('form'))
+      expect(html.textContent, section).toContain('Sign in again to continue.')
+      act(() => root!.unmount())
+      root = null
+    }
+
+    // With a password, it is still the password that is asked for.
+    routes = { ...accountRoutes(), '/me/mfa/setup': stale }
+    const own = await show(h(Account, { sections: ['secondStep'] }))
+    await type(own, 'password', 'wrong')
+    await submit(own.querySelector('form'))
+    expect(own.textContent).toContain('Enter your current password.')
   })
 
   it('phone: the form while there is none; once there, the masked number and its channel, and Remove phone asks for the password', async () => {

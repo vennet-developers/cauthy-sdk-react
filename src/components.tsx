@@ -250,7 +250,7 @@ const TEXTS: Record<'en' | 'es', AuthTexts> = {
       email_taken: 'That address already has an account.', email_unchanged: 'That is already your address.',
       last_sign_in_method: 'Add a password or link another account first: it is your only way to sign in.',
       identity_already_linked: 'That account is linked to someone else.', manual_linking_disabled: 'Linking accounts is turned off for this workspace.',
-      invalid_token: 'This link is not valid, or it has expired. Ask for a new one.', invalid_code: 'That code is not right, or it has expired.', wrong_password: 'The current password is not right.', step_up_required: 'Enter your current password.', weak_password: 'Choose a stronger password.', unauthenticated: 'Sign in first.',
+      invalid_token: 'This link is not valid, or it has expired. Ask for a new one.', invalid_code: 'That code is not right, or it has expired.', wrong_password: 'The current password is not right.', step_up_required: 'Enter your current password.', sign_in_again: 'Sign in again to continue.', weak_password: 'Choose a stronger password.', unauthenticated: 'Sign in first.',
       phone_refused: 'The code could not be sent to that number.', too_many_codes: 'Enough codes were sent. Use the last one, or sign in again.', phone_unavailable: 'Codes cannot be sent that way here.', phone_already_set: 'Remove the phone you have first.', phone_codes_unavailable: 'Codes cannot be sent right now. Try again in a moment.',
       captcha_required: 'Complete the check that you are not a bot, then try again.', captcha_failed: 'The check that you are not a bot did not pass. Try it again.',
       passkey_failed: 'The passkey could not be used. Try again, or sign in another way.', passkey_exists: 'This device already has a passkey for your account.', passkey_unavailable: 'Passkeys cannot be used here.',
@@ -322,7 +322,7 @@ const TEXTS: Record<'en' | 'es', AuthTexts> = {
       email_taken: 'Ese correo ya tiene una cuenta.', email_unchanged: 'Ese ya es tu correo.',
       last_sign_in_method: 'Primero agrega una contraseña o vincula otra cuenta: es tu única forma de entrar.',
       identity_already_linked: 'Esa cuenta está vinculada a otra persona.', manual_linking_disabled: 'Vincular cuentas está desactivado en este workspace.',
-      invalid_token: 'Este enlace no es válido o ya venció. Pide uno nuevo.', invalid_code: 'Ese código no es correcto o ya venció.', wrong_password: 'La contraseña actual no es correcta.', step_up_required: 'Escribe tu contraseña actual.', weak_password: 'Elige una contraseña más fuerte.', unauthenticated: 'Inicia sesión primero.',
+      invalid_token: 'Este enlace no es válido o ya venció. Pide uno nuevo.', invalid_code: 'Ese código no es correcto o ya venció.', wrong_password: 'La contraseña actual no es correcta.', step_up_required: 'Escribe tu contraseña actual.', sign_in_again: 'Inicia sesión de nuevo para continuar.', weak_password: 'Elige una contraseña más fuerte.', unauthenticated: 'Inicia sesión primero.',
       phone_refused: 'No se pudo enviar el código a ese número.', too_many_codes: 'Ya se enviaron suficientes códigos. Usa el último o vuelve a entrar.', phone_unavailable: 'Aquí no se pueden enviar códigos de esa forma.', phone_already_set: 'Primero quita el teléfono que tienes.', phone_codes_unavailable: 'Ahora no se pueden enviar códigos. Inténtalo en un momento.',
       captcha_required: 'Completa la verificación de que no eres un robot y vuelve a intentarlo.', captcha_failed: 'La verificación de que no eres un robot no pasó. Inténtalo de nuevo.',
       passkey_failed: 'No se pudo usar la llave de acceso. Intenta de nuevo o entra de otra forma.', passkey_exists: 'Este dispositivo ya tiene una llave de acceso de tu cuenta.', passkey_unavailable: 'Aquí no se pueden usar llaves de acceso.',
@@ -681,7 +681,9 @@ function useMethods(auth: ReturnType<typeof useAuth>) {
 
 /** A path of this site, or nothing: never sends the browser elsewhere. */
 function sitePath(to: string | null | undefined): string | undefined {
-  return to && to.startsWith('/') && !to.startsWith('//') && !to.includes('\\') ? to : undefined
+  // A browser drops a tab or a newline, so `/\t/host` would become `//host`.
+  // eslint-disable-next-line no-control-regex
+  return to && to.startsWith('/') && !to.startsWith('//') && !/[\\\u0000-\u001f\u007f]/.test(to) ? to : undefined
 }
 
 /**
@@ -1008,6 +1010,11 @@ function Field(p: {
   )
 }
 
+/** Where an answer that signs in says to go: a sign-in link's destination, after its code. */
+function returnToOf(r: object): string | undefined {
+  return 'returnTo' in r && typeof r.returnTo === 'string' ? r.returnTo : undefined
+}
+
 /** The error a provider's trip came back with, read once from the address. */
 function returnedError(): AuthError | null {
   if (typeof window === 'undefined') return null
@@ -1048,8 +1055,9 @@ function useMailedToken(name: string, open: (token: string | null) => void): voi
  * The second step of a sign-in, once Cauthy asked for it: the code of the
  * authenticator app, a code sent to the phone or the email, or a push
  * approved on the phone. `<SignIn />` and `<AcceptInvite />` both end here.
+ * `to`: where the sign-in link that opened the page said to go.
  */
-function SecondStepForm(p: { f: ReturnType<typeof useForm>; auth: ReturnType<typeof useAuth> }) {
+function SecondStepForm(p: { f: ReturnType<typeof useForm>; auth: ReturnType<typeof useAuth>; to?: string }) {
   const { f, auth } = p
   const [code, setCode] = useState('')
   // The ways the account takes the step, and where a code went.
@@ -1089,7 +1097,7 @@ function SecondStepForm(p: { f: ReturnType<typeof useForm>; auth: ReturnType<typ
     if (!done.ok) return f.setError(done.error)
     // Approved: its button says the sign-in goes on, until the page is left.
     f.setBusy('push')
-    f.done()
+    f.done(returnToOf(done) ?? p.to)
   }
   const sendCode = async () => {
     f.setBusy('phone')
@@ -1106,7 +1114,7 @@ function SecondStepForm(p: { f: ReturnType<typeof useForm>; auth: ReturnType<typ
     const r = await auth.signIn.mfa({ code })
     // Signed in: the form stays busy until it leaves (see `done`).
     if (!r.ok) return f.fail(r.error)
-    f.done()
+    f.done(returnToOf(r) ?? p.to)
   }
   const general = f.error && !f.error.field ? f.error : null
   const to = phoneWay?.phone?.number ?? ''
@@ -1195,6 +1203,8 @@ export function SignIn(props: AuthFormProps) {
   rememberNow.current = remember && methods?.persistentSessions === true
   // 'link': the sign-in link's own step, opened from the quick ways in.
   const [step, setStep] = useState<'password' | 'link' | 'code' | 'opening' | 'sent'>('password')
+  // Where the sign-in link that opened the page said to go, for after its second step.
+  const [linkTo, setLinkTo] = useState<string | undefined>(undefined)
   const challenge = useChallenge(methods?.captchaSiteKey, props.locale)
   const offers = signInOffers(methods)
   // A workspace that turned the password off: no password field, no "forgot
@@ -1235,7 +1245,12 @@ export function SignIn(props: AuthFormProps) {
     // The link carries where the person was going (`return_to`) and whether to stay signed in (`remember`).
     const query = new URLSearchParams(window.location.search)
     void auth.signIn.magicLinkVerify({ token, remember: query.get('remember') === '1' }).then((r) => {
-      if (r.ok) return f.done(query.get('return_to') ?? undefined)
+      const to = query.get('return_to') ?? undefined
+      if (r.ok && r.next === 'mfa') {
+        setLinkTo(to)
+        return setStep('code')
+      }
+      if (r.ok) return f.done(to)
       f.setError(r.error)
       setStep('password')
     })
@@ -1289,12 +1304,13 @@ export function SignIn(props: AuthFormProps) {
       return f.fail(r.error)
     }
     if (r.status === 'mfa_required') {
-      // The password has done its work: the second step needs only a code.
+      // The first step has done its work: the second needs only its own code.
       setPassword('')
+      setCode('')
       f.setBusy(false)
       return setStep('code')
     }
-    f.done('returnTo' in r && typeof r.returnTo === 'string' ? r.returnTo : undefined)
+    f.done(returnToOf(r))
   }
   const usePasskey = async () => {
     // The browser asks for one passkey at a time.
@@ -1342,7 +1358,7 @@ export function SignIn(props: AuthFormProps) {
       </Wrap>
     )
   }
-  if (step === 'code') return <SecondStepForm f={f} auth={auth} />
+  if (step === 'code') return <SecondStepForm f={f} auth={auth} to={linkTo} />
   // The sign-in link, asked from the quick ways in: the address (the one
   // typed in the form, if any) and the button that sends it.
   if (step === 'link') {
@@ -1840,8 +1856,17 @@ export interface AccountProps extends Omit<AuthFormProps, 'links' | 'returnTo' |
   onSaved?: (event: AccountEvent) => void
 }
 
+/**
+ * What a part says of a refusal. An account with no password proves it is the
+ * person by a recent sign-in: asked to, it is told to sign in again, not to
+ * enter a password it does not have (nor under a field it does not see).
+ */
+function refusalFor(account: AccountDetails | undefined, e: AuthError): AuthError {
+  return account?.hasPassword === false && e.code === 'step_up_required' ? { code: 'sign_in_again', message: e.message } : e
+}
+
 /** One part of the account screen: its own form, its own error, its own "saved". */
-function useSection(props: AccountProps) {
+function useSection(props: AccountProps, account?: AccountDetails) {
   // The look is the account screen's, around every part: not read again here.
   const f = useForm(props, { part: true })
   const [done, setDone] = useState<string | null>(null)
@@ -1852,7 +1877,7 @@ function useSection(props: AccountProps) {
     f.setError(null)
     setDone(null)
     const r = await action()
-    if (!r.ok) f.fail((r as unknown as { error: AuthError }).error)
+    if (!r.ok) f.fail(refusalFor(account, (r as unknown as { error: AuthError }).error))
     else if (!leaves) f.setBusy(false)
     return r
   }
@@ -1885,7 +1910,7 @@ export function Account(props: AccountProps) {
       case 'profile': return <ProfilePart props={props} account={account} onSaved={setAccount} />
       case 'email': return <EmailPart props={props} account={account} />
       case 'password': return account.hasPassword ? <PasswordPart props={props} /> : null
-      case 'linked': return <LinkedPart props={props} />
+      case 'linked': return <LinkedPart props={props} account={account} />
       case 'secondStep': return <SecondStepPart props={props} account={account} onChanged={mfa} />
       case 'phone': return <PhonePart props={props} account={account} onChanged={mfa} />
       case 'passkeys': return <PasskeysPart props={props} account={account} accountUrl={accountUrl()} when={when} />
@@ -2297,7 +2322,7 @@ function AddRole({ f, value, options, onChange }: { f: Form; value: string; opti
  */
 function PasskeysPart({ props, account, accountUrl, when }: { props: AccountProps; account: AccountDetails; accountUrl: string; when: (iso: string) => string }) {
   const auth = useAuth()
-  const { f, done, setDone, run, general } = useSection(props)
+  const { f, done, setDone, run, general } = useSection(props, account)
   const [here, setHere] = useState<boolean | null>(null)
   const [list, setList] = useState<Passkey[]>([])
   const [name, setName] = useState('')
@@ -2485,7 +2510,7 @@ function ProfilePart({ props, account, onSaved }: { props: AccountProps; account
 // The address is always set: it shows, and its form opens with "Change email".
 function EmailPart({ props, account }: { props: AccountProps; account: AccountDetails }) {
   const auth = useAuth()
-  const { f, done, setDone, run, general } = useSection(props)
+  const { f, done, setDone, run, general } = useSection(props, account)
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [editing, setEditing] = useState(false)
@@ -2532,9 +2557,9 @@ function EmailPart({ props, account }: { props: AccountProps; account: AccountDe
 }
 
 /** The providers the account signs in with, and the ones the workspace offers to link. */
-function LinkedPart({ props }: { props: AccountProps }) {
+function LinkedPart({ props, account }: { props: AccountProps; account: AccountDetails }) {
   const auth = useAuth()
-  const { f, run, general } = useSection(props)
+  const { f, run, general } = useSection(props, account)
   const [linked, setLinked] = useState<LinkedIdentity[] | null>(null)
   const [offered, setOffered] = useState<{ id: string; name: string }[]>([])
   const [came, setCame] = useState<string | null>(null)
@@ -2548,7 +2573,7 @@ function LinkedPart({ props }: { props: AccountProps }) {
       setCame(provider)
       props.onSaved?.({ kind: 'identity.linked', provider })
     }
-    else if (back?.get('auth_error')) f.setError({ code: back.get('auth_error') as string, message: 'That account could not be linked. Try again.' })
+    else if (back?.get('auth_error')) f.setError(refusalFor(account, { code: back.get('auth_error') as string, message: 'That account could not be linked. Try again.' }))
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
   if (linked === null) return null
@@ -2634,7 +2659,7 @@ function PasswordPart({ props }: { props: AccountProps }) {
 // recovery codes"; each asks for the current password only once pressed.
 function SecondStepPart({ props, account, onChanged }: { props: AccountProps; account: AccountDetails; onChanged: (on: boolean) => void }) {
   const auth = useAuth()
-  const { f, run, general } = useSection(props)
+  const { f, run, general } = useSection(props, account)
   const [password, setPassword] = useState('')
   const [code, setCode] = useState('')
   const [setup, setSetup] = useState<{ secret: string; otpauthUri: string; qr: string } | null>(null)
@@ -2750,7 +2775,7 @@ function SecondStepPart({ props, account, onChanged }: { props: AccountProps; ac
 // shows (masked, with its channel) and "Remove phone" asks for the password.
 function PhonePart({ props, account, onChanged }: { props: AccountProps; account: AccountDetails; onChanged: (on: boolean) => void }) {
   const auth = useAuth()
-  const { f, run, general } = useSection(props)
+  const { f, run, general } = useSection(props, account)
   const [ways, setWays] = useState<SecondStep | null>(null)
   const [number, setNumber] = useState('')
   const [channel, setChannel] = useState<'sms' | 'whatsapp'>('sms')
