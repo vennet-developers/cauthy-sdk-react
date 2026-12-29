@@ -51,7 +51,7 @@ Change the import: every component, prop and hook of `cauthy-auth/react` 0.42 is
 
 ## The browser suite
 
-The Playwright suite (`e2e/`) runs apart from the other checks (`scripts/check-all.sh`). **Before a release: `npm run e2e:node`**, which drives the demo application against `@cauthyhq/node` in Chromium, Firefox and WebKit (`npx playwright install chromium firefox webkit` once). `npm run e2e:fixture` replays the protocol recorded from it (`e2e/fixture/auth-bff.v1.json`) with no backend, and `npm run e2e:record` records it again. `scripts/check-all.sh` checks the recording itself against the spec's route table, with no browser (`e2e/fixture/fixture.test.ts`, part of `npm test`).
+The Playwright suite (`e2e/`) runs with the other checks before every push (`scripts/check-all.sh`), in Chromium and WebKit; Firefox is left out there because the one of Playwright 1.56 does not open on macOS 27. `npm run e2e:node` drives the demo application against `@cauthyhq/node` in Chromium, Firefox and WebKit. `npm run e2e:fixture` replays the protocol recorded from it (`e2e/fixture/auth-bff.v1.json`) with no backend, and `npm run e2e:record` records it again. `scripts/check-all.sh` checks the recording itself against the spec's route table, with no browser (`e2e/fixture/fixture.test.ts`, part of `npm test`).
 
 ### The suite against another backend
 
