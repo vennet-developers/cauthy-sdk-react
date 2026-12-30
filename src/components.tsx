@@ -696,7 +696,8 @@ function sameOrigin(to: string | null | undefined): string | undefined {
   if (path || !to) return path
   try {
     const url = new URL(to)
-    return url.origin === window.location.origin ? url.pathname + url.search + url.hash : undefined
+    // Its path is looked at too: `https://this.site//host` has this origin and the path `//host`.
+    return url.origin === window.location.origin ? sitePath(url.pathname + url.search + url.hash) : undefined
   } catch {
     return undefined
   }

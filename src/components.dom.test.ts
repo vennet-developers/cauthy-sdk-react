@@ -579,6 +579,26 @@ describe('the application\'s Form', () => {
     }
   })
 
+  it('never leaves the site for the `returnTo` a page took from its address', async () => {
+    const here = window.location.origin
+    for (const [to, want] of [
+      ['/deals?x=1', '/deals?x=1'], [`${here}/deals?x=1#a`, '/deals?x=1#a'],
+      ['https://evil.example.com/', '/'], ['//evil.example.com', '/'], ['/\t/evil.example.com', '/'],
+      // This site's own origin, with a path that a browser reads as another host.
+      [`${here}//evil.example.com/x`, '/'], [`${here}/\t/evil.example.com/x`, '/'], [`${here}/\\evil.example.com/x`, '/'],
+    ]) {
+      routes = { '/methods': () => ({ body: methods }), '/sign-in/email': () => ({ body: { status: 'signed_in', session: null } }) }
+      const assign = goes()
+      const html = await show(h(SignIn, { returnTo: to }))
+      await type(html, 'email', 'ana@example.com')
+      await type(html, 'password', 'a long enough password 1A!')
+      await submit(html.querySelector('form'))
+      expect([to, assign.mock.calls]).toEqual([to, [[want]]])
+      act(() => root!.unmount())
+      root = null
+    }
+  })
+
   it('asks for the second step after the code from the mail, with an empty field, then goes where the answer says', async () => {
     routes = { ...secondStep, '/sign-in/magic-link': () => ({ body: { status: 'sent' } }), '/sign-in/email-code': () => ({ body: { status: 'mfa_required' } }),
       '/sign-in/mfa': () => ({ body: { status: 'signed_in', returnTo: '/deals' } }) }
